@@ -95,6 +95,7 @@ server:
 - **Helm-specific fields** (stripped before rendering to server config):
   - `createDatabase`: If `true`, the chart will create the database/keyspace if it doesn't exist (default: `true`)
   - `manageSchema`: If `true`, the chart will run schema setup/upgrade jobs (default: `true`)
+  - `defaultDb`: SQL only. Database `temporal-sql-tool create-database` connects to before creating `databaseName` (passed as `--defaultdb`). Needed when the instance has no default `postgres`/`mysql` database (for example Aiven or Citus).
   - `existingSecret`: Reference to an existing Kubernetes secret containing credentials (e.g., `temporal-db-secret`). If not set, the chart will create a new secret.
   - `secretKey`: Key name within the secret to read the password from (default: `password`)
   - `userSecretKey`: Key name within a secret to read the datastore user from (`username` for Elasticsearch). When set, the user is injected via environment variables and the plaintext `user`/`username` value is ignored. Works for the default, visibility and secondary visibility stores.

@@ -10,6 +10,13 @@ config:
   routing:
     default: default
 
+# Refuse to run a proxy without an encryption key, so an upgrade or config change cannot deploy a proxy that
+# forwards payloads in plaintext. When true, rendering fails unless config.encryption.default.uri is set, and the
+# proxy is started with PROXY_REQUIRE_ENCRYPTION=true so it also refuses to start without a key. It checks for a
+# key rather than encryption.enabled, so a decrypt-only proxy (a key with enabled: false) is allowed.
+# Recommended for production.
+requireEncryption: false
+
 # Extra environment variables for the proxy container. Use these to supply
 # values referenced with ${VAR} in the config (e.g. Temporal Cloud account id,
 # KMS credentials). Chart-generated secret env vars are merged in automatically.
@@ -32,6 +39,22 @@ envFrom: []
 # This will set the replicaset count more information can be found here:
 # https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
 replicaCount: 1
+
+# Deployment rollout strategy. Clients hold long-lived gRPC connections that do not rebalance, and
+# the tcpSocket readiness probe cannot catch every broken pod (TLS errors, upstream or KMS loss after
+# start), so the default never removes a serving pod before its replacement is Ready: a bad version
+# stalls the rollout instead of dropping capacity. Use `maxSurge: 0, maxUnavailable: 1` when the
+# cluster runs peak+1 replicas with no free node slot for a surge pod; that relies on readiness
+# catching a broken pod. Set to null to use the Kubernetes default (25% surge, 25% unavailable).
+# https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# A new pod must stay Ready for this many seconds before the rollout continues.
+minReadySeconds: 15
 
 # This sets the container image more information can be found here:
 # https://kubernetes.io/docs/concepts/containers/images/
@@ -109,24 +132,54 @@ resources: {}
 
 # This is to setup the liveness and readiness probes more information can be found here:
 # https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+# The proxy serves gRPC only, so the probes check that the listener accepts TCP connections.
 livenessProbe:
-  httpGet:
-    path: /
+  tcpSocket:
     port: http
 
 readinessProbe:
-  httpGet:
-    path: /
+  tcpSocket:
     port: http
+
+# Time Kubernetes waits after the preStop hook starts before sending SIGKILL. It must cover the
+# preStop sleep plus the proxy's own 30s shutdown budget.
+terminationGracePeriodSeconds: 60
+
+# Runs before SIGTERM. The sleep keeps the proxy serving while the pod is removed from Service
+# endpoints, so in-flight and newly routed requests are not dropped. Uses the native sleep action
+# (Kubernetes 1.30+) because the image has no shell.
+lifecycle:
+  preStop:
+    sleep:
+      seconds: 15
 
 # This section is for setting up autoscaling more information can be found here:
 # https://kubernetes.io/docs/concepts/workloads/autoscaling/
+# The proxy is CPU-bound and clients hold long-lived gRPC connections that don't rebalance: a new
+# replica only picks up new connections, and removing a loaded pod forces its clients to reconnect.
+# The defaults scale up fairly quickly and scale down slowly, one pod at a time.
 autoscaling:
   enabled: false
   minReplicas: 1
   maxReplicas: 10
-  targetCPUUtilizationPercentage: 80
-  targetMemoryUtilizationPercentage: 80
+  targetCPUUtilizationPercentage: 65
+  # Off by default: RSS is sticky and does not fall with load, so a memory target scales up but never back down.
+  targetMemoryUtilizationPercentage: null
+  # HPA scaling behavior, rendered verbatim into spec.behavior. Set to null to use the Kubernetes defaults.
+  # https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/#configurable-scaling-behavior
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 900
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300
 
 # Additional volumes on the output Deployment definition.
 volumes: []

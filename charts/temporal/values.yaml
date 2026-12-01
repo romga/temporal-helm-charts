@@ -22,7 +22,7 @@ server:
   enabled: true
   image:
     repository: temporalio/server
-    tag: 1.32.0
+    tag: 1.32.2
     pullPolicy: IfNotPresent
   # Global default settings (can be overridden per service)
   # replicaCount: 1
@@ -188,13 +188,14 @@ server:
       # Persistence configuration follows the raw Temporal server config format.
       # Driver is determined by which top-level key is present (cassandra vs sql).
       # For SQL stores, you can use either connectAddr: "host:port" or separate host/port fields.
-      # Helm-specific fields (existingSecret, secretKey) are stripped before rendering to server config.
+      # Helm-specific fields (existingSecret, secretKey, createDatabase, manageSchema, defaultDb) are stripped before rendering to server config.
       datastores:
         default:
         # Example SQL configuration:
         # sql:
         #   createDatabase: false
         #   manageSchema: false
+        #   defaultDb: postgres  # admin DB for create-database (--defaultdb); e.g. Aiven/Citus: defaultdb
         #   pluginName: mysql8  # or postgres12, postgres12_pgx
         #   driverName: mysql8
         #   databaseName: temporal
@@ -247,6 +248,7 @@ server:
         # sql:
         #   createDatabase: false
         #   manageSchema: false
+        #   defaultDb: postgres
         #   pluginName: mysql8
         #   driverName: mysql8
         #   databaseName: temporal_visibility
@@ -316,6 +318,7 @@ server:
           retention: 3d
   frontend:
     enabled: true
+    image: {}
     service:
       # Evaluated as template
       annotations: {}
@@ -381,6 +384,7 @@ server:
   internal-frontend:
     # Enable this to create internal-frontend
     enabled: false
+    image: {}
     service:
       # Evaluated as template
       annotations: {}
@@ -426,6 +430,7 @@ server:
     serviceAccount: {}
   history:
     enabled: true
+    image: {}
     service:
       # type: ClusterIP
       port: 7234
@@ -461,6 +466,7 @@ server:
     serviceAccount: {}
   matching:
     enabled: true
+    image: {}
     service:
       # type: ClusterIP
       port: 7235
@@ -496,6 +502,7 @@ server:
     serviceAccount: {}
   worker:
     enabled: true
+    image: {}
     service:
       # type: ClusterIP
       port: 7239
@@ -541,7 +548,7 @@ admintools:
   useExternalFrontend: false
   image:
     repository: temporalio/admin-tools
-    tag: "1.32.0"
+    tag: "1.32.2"
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -578,7 +585,7 @@ web:
   # replicaCount: 1
   image:
     repository: temporalio/ui
-    tag: 2.54.1
+    tag: 2.56.4
     pullPolicy: IfNotPresent
   service:
     # set type to NodePort if access to web needs access from outside the cluster
@@ -686,6 +693,8 @@ shims:
 test:
   podAnnotations: {}
   podLabels: {}
+  securityContext: {}
+  containerSecurityContext: {}
   resources: {}
   nodeSelector: {}
   tolerations: []

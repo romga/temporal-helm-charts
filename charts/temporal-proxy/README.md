@@ -8,6 +8,13 @@ supplied through a ConfigMap.
 
 ## Installation
 
+Requires Kubernetes 1.30 or later. The default preStop hook uses the native `sleep` action because the proxy image has
+no shell.
+
+Rollouts default to `maxSurge: 1, maxUnavailable: 0` with `minReadySeconds: 30`, so a bad version stalls the rollout
+instead of removing serving pods. See `strategy` in [`values.yaml`](./values.yaml) for the alternative when there is
+no room for a surge pod.
+
 The chart is published to the Temporal Helm repo at `https://go.temporal.io/helm-charts`.
 
 ```bash
@@ -51,6 +58,30 @@ config:
   upstreams:
     - name: default
       hostPort: localhost:7233
+```
+
+### Requiring encryption
+
+Set `requireEncryption: true` to stop a release from deploying a proxy that forwards payloads in plaintext, for example
+after an upgrade or config change drops the encryption block. Rendering then fails unless `config.encryption.default.uri`
+is set, and the container runs with `PROXY_REQUIRE_ENCRYPTION=true` so the proxy itself also refuses to start without
+a key (temporal-proxy releases that include
+[temporalio/temporal-proxy#227](https://github.com/temporalio/temporal-proxy/pull/227); older releases ignore it). A
+pod that refuses to start never becomes Ready, and the default rollout strategy keeps the existing pods serving.
+
+The check is for a key, not `encryption.enabled`: a decrypt-only proxy (a key with `enabled: false`) is allowed. It is
+off by default; turning it on is recommended for production.
+
+```yaml
+requireEncryption: true
+config:
+  encryption:
+    enabled: true
+    namespaceBinding: strict
+    default:
+      uri: extension://kms/payloads
+      duration: 24h
+      renewBefore: 1h
 ```
 
 ### Secret-aware credentials
@@ -188,3 +219,20 @@ config:
               name: temporal-cloud
               key: api-key
 ```
+
+## Autoscaling
+
+Set `autoscaling.enabled: true` to create a HorizontalPodAutoscaler; the Deployment then omits `replicas` so upgrades
+don't reset the HPA's replica count. The proxy is CPU-bound, and clients hold long-lived gRPC connections that don't
+rebalance: a new replica only receives new connections, and removing a loaded pod forces its clients to reconnect. The
+defaults reflect that:
+
+- Scale on CPU only, targeting 65% utilization. Memory isn't a useful signal because proxy RSS doesn't track load; set
+  `targetMemoryUtilizationPercentage` to opt in.
+- Run at least 2 replicas.
+- `autoscaling.behavior` adds up to 2 pods per minute when scaling up, and removes 1 pod every 5 minutes after a
+  15-minute stabilization window when scaling down. It renders verbatim into the HPA's `spec.behavior`; set it to `null`
+  to use the Kubernetes defaults.
+
+At least one of `targetCPUUtilizationPercentage` or `targetMemoryUtilizationPercentage` must be set when autoscaling is
+enabled.
